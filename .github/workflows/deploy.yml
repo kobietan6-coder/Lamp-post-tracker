@@ -3,6 +3,8 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 2 1 */6 *"
 permissions:
   contents: read
   pages: write
@@ -19,6 +21,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Download latest SLA lamp-post data
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          dataset_id = "d_1ad7921e25264140dc361e193c095c52"
+          endpoint = f"https://api-open.data.gov.sg/v1/public/api/datasets/{dataset_id}/poll-download"
+          request = urllib.request.Request(endpoint, headers={"User-Agent": "LampPostTracker/1.0"})
+          with urllib.request.urlopen(request, timeout=60) as response:
+              payload = json.load(response)
+          if payload.get("code") != 0 or not payload.get("data", {}).get("url"):
+              raise RuntimeError(f"SLA download API returned an error: {payload}")
+          download_url = payload["data"]["url"]
+          request = urllib.request.Request(download_url, headers={"User-Agent": "LampPostTracker/1.0"})
+          with urllib.request.urlopen(request, timeout=120) as response:
+              data = json.load(response)
+          if data.get("type") != "FeatureCollection" or not isinstance(data.get("features"), list):
+              raise RuntimeError("Downloaded SLA file is not a GeoJSON FeatureCollection")
+          if not data["features"]:
+              raise RuntimeError("Downloaded SLA GeoJSON contains no features")
+          with open("lamp-posts.geojson", "w", encoding="utf-8") as output:
+              json.dump(data, output, separators=(",", ":"), ensure_ascii=False)
+          print(f"Prepared {len(data['features'])} SLA lamp-post records")
+          PY
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload site
